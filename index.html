@@ -307,7 +307,6 @@ button:focus-visible{outline:2px solid var(--red);outline-offset:3px}
 @media (prefers-reduced-motion:reduce){
   .popup,.popup-cast,.popup-inner,.cutout-wrap,.start,.turn,.cover-title .steam{transition:none!important;animation:none!important}
   .flipper{display:none!important}
-  .mobile-turn .current,.mobile-turn .under::after{animation:none!important}
 }
 
 /* ================= full original content: person cards, knowledge cards, quotes, extras ================= */
@@ -912,9 +911,7 @@ currentEl.addEventListener("animationend", e => {
   if (e.target === currentEl && e.animationName === "mobileLeafOut") finishMobileTurn();
 });
 MQ.addEventListener("change", finishMobileTurn);
-REDUCE.addEventListener("change", finishMobileTurn);
 function startMobileTurn(target, dir) {
-  if (REDUCE.matches) { finalize(target); return; }
   mobileTarget = target;
   underEl.innerHTML = spreadHTML(PAGES[target], false);
   underEl.classList.add("show");
