@@ -216,11 +216,7 @@ button:focus-visible{outline:2px solid var(--red);outline-offset:3px}
 @keyframes flipNext{0%{transform:rotateY(0deg)}55%{transform:rotateY(-88deg) rotateX(1.1deg)}100%{transform:rotateY(-180deg)}}
 @keyframes flipPrev{0%{transform:rotateY(0deg)}55%{transform:rotateY(88deg) rotateX(1.1deg)}100%{transform:rotateY(180deg)}}
 .leaf-stack{display:contents}
-@keyframes mobileLeafOut{
-  from{transform:translate3d(0,0,0) rotateY(0)}
-  to{transform:translate3d(var(--leaf-exit),0,0) rotateY(var(--leaf-angle))}
-}
-@keyframes mobileLeafLight{from{opacity:1}to{opacity:0}}
+.paper-curl{display:none}
 
 /* ---------- controls ---------- */
 .controls{flex:0 0 auto;height:66px;display:flex;align-items:center;justify-content:center;gap:22px;padding:0 16px env(safe-area-inset-bottom,0)}
@@ -238,29 +234,11 @@ button:focus-visible{outline:2px solid var(--red);outline-offset:3px}
 /* ---------- mobile ---------- */
 @media (max-width:1023px){
   .book{width:380px;height:760px;touch-action:pan-y pinch-zoom}
-  /* Clip the moving sheet, not the cover or its shadow. The new sheet stays
-     underneath at full size, so there is no blank frame or mirrored text. */
-  .leaf-stack{display:block;position:absolute;inset:0;overflow:hidden;border-radius:4px;perspective:1400px}
-  .leaf-stack.mobile-turn{
-    --leaf-duration:360ms;--leaf-exit:-114%;--leaf-angle:-24deg;
-    --leaf-hinge:left center;--leaf-shade:to left;
-  }
-  .leaf-stack.mobile-turn.backward{
-    --leaf-exit:114%;--leaf-angle:24deg;--leaf-hinge:right center;--leaf-shade:to right;
-  }
+  .leaf-stack{display:block;position:absolute;inset:0;overflow:hidden;border-radius:4px}
+  .paper-curl{position:absolute;inset:0;width:100%;height:100%;z-index:5;pointer-events:none}
+  .mobile-turn .paper-curl{display:block}
   .mobile-turn .spread{pointer-events:none}
-  .mobile-turn .current{
-    transform-origin:var(--leaf-hinge);
-    animation:mobileLeafOut var(--leaf-duration) cubic-bezier(.26,.68,.24,1) both;
-  }
-  .mobile-turn .spread::after{content:"";position:absolute;inset:0;z-index:50;pointer-events:none}
-  .mobile-turn .current::after{
-    background:linear-gradient(var(--leaf-shade),rgba(81,53,27,.30),rgba(81,53,27,.08) 7%,transparent 24%);
-  }
-  .mobile-turn .under::after{
-    background:linear-gradient(var(--leaf-shade),transparent 32%,rgba(81,53,27,.17));
-    animation:mobileLeafLight var(--leaf-duration) ease-out both;
-  }
+  .mobile-turn .current{will-change:clip-path}
   .spread{flex-direction:column}
   .current .page{touch-action:pan-y pinch-zoom}
   .page.left.is-up .popup{transition-duration:360ms,220ms;transition-delay:calc(var(--din,0ms) * .5),0ms}
@@ -667,6 +645,23 @@ button:focus-visible{outline:2px solid var(--red);outline-offset:3px}
         <div class="leaf-stack" id="leafStack">
           <div class="spread under" id="under" aria-hidden="true" inert></div>
           <div class="spread current" id="current"></div>
+          <svg class="paper-curl" aria-hidden="true" viewBox="0 0 380 760" preserveAspectRatio="none">
+            <defs>
+              <linearGradient id="curlPaper" gradientUnits="userSpaceOnUse" x1="0" y1="0" y2="0">
+                <stop stop-color="#c5a47d"/><stop offset=".20" stop-color="#e6cfad"/>
+                <stop offset=".57" stop-color="#fff3db"/><stop offset="1" stop-color="#e9d6b5"/>
+              </linearGradient>
+              <linearGradient id="curlShade" gradientUnits="userSpaceOnUse" x1="0" y1="0" y2="0">
+                <stop stop-color="#4b301b" stop-opacity=".28"/>
+                <stop offset=".38" stop-color="#4b301b" stop-opacity=".12"/>
+                <stop offset="1" stop-color="#4b301b" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <g id="curlSheet">
+              <polygon id="curlShadow" fill="url(#curlShade)"/>
+              <polygon id="curlBack" fill="url(#curlPaper)" stroke="#9a7552" stroke-opacity=".34" stroke-width=".75" stroke-linejoin="round"/>
+            </g>
+          </svg>
           <div class="flipper" id="flipper" aria-hidden="true" inert>
             <div class="face front"></div>
             <div class="face back"></div>
@@ -729,6 +724,11 @@ const STEAM_SVG = '<svg viewBox="0 0 90 90" aria-hidden="true"><g fill="none" st
 const book = document.getElementById("book");
 const bookFit = document.getElementById("bookFit");
 const leafStack = document.getElementById("leafStack");
+const curlSheet = document.getElementById("curlSheet");
+const curlBack = document.getElementById("curlBack");
+const curlShadow = document.getElementById("curlShadow");
+const curlPaper = document.getElementById("curlPaper");
+const curlShade = document.getElementById("curlShade");
 const currentEl = document.getElementById("current");
 const underEl = document.getElementById("under");
 const flipEl = document.getElementById("flipper");
@@ -743,7 +743,7 @@ const curNum = document.getElementById("cur");
 const live = document.getElementById("live");
 const MQ = window.matchMedia("(max-width: 1023px)");
 const REDUCE = window.matchMedia("(prefers-reduced-motion: reduce)");
-let index = 0, lock = false, turnTimer = null, foldTimer = null, mobileTarget = null;
+let index = 0, lock = false, turnTimer = null, foldTimer = null, mobileTurn = null;
 
 function pageLeft(p, up) {
   return '<div class="page left' + (up ? ' is-up' : '') + '" aria-hidden="true">' + p.stage + '</div>';
@@ -876,8 +876,14 @@ function updateUI() {
   updateTOCSelection();
 }
 function clearFlip() {
-  mobileTarget = null;
-  leafStack.classList.remove("mobile-turn", "backward");
+  if (mobileTurn) {
+    cancelAnimationFrame(mobileTurn.frame);
+    mobileTurn = null;
+    currentEl.style.removeProperty("clip-path");
+    curlBack.removeAttribute("points");
+    curlShadow.removeAttribute("points");
+    leafStack.classList.remove("mobile-turn");
+  }
   flipEl.className = "flipper";
   frontFace.innerHTML = "";
   backFace.innerHTML = "";
@@ -889,7 +895,7 @@ function finalize(target) {
   lock = false;
   clearTimeout(turnTimer);
   clearTimeout(foldTimer);
-  if (mobileTarget === target) {
+  if (mobileTurn?.target === target) {
     index = target;
     // The page that was visible underneath becomes the reading page as-is.
     currentEl.replaceChildren(...underEl.children);
@@ -904,21 +910,115 @@ function finalize(target) {
   updateUI();
   document.body.classList.remove("is-turning");
 }
-function finishMobileTurn() {
-  if (mobileTarget !== null) finalize(mobileTarget);
+// Virtual paper plane. Clip the front against a diagonal crease, then
+// project the turned paper back across it with a rounded, finite curl radius.
+const SHEET_W = 380, SHEET_H = 760;
+const SHEET = [[0,0], [SHEET_W,0], [SHEET_W,SHEET_H], [0,SHEET_H]];
+function clamp01(n) { return Math.max(0, Math.min(1, n)); }
+function clipSheet(distance, back) {
+  const points = [];
+  for (let i = 0; i < SHEET.length; i++) {
+    const a = SHEET[i], b = SHEET[(i + 1) % SHEET.length];
+    const da = distance(a), db = distance(b);
+    const keepA = back ? da >= 0 : da <= 0, keepB = back ? db >= 0 : db <= 0;
+    if (keepA) points.push(a);
+    if (keepA !== keepB) {
+      const u = da / (da - db);
+      points.push([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]);
+    }
+  }
+  return points;
 }
-currentEl.addEventListener("animationend", e => {
-  if (e.target === currentEl && e.animationName === "mobileLeafOut") finishMobileTurn();
-});
-MQ.addEventListener("change", finishMobileTurn);
-function startMobileTurn(target, dir) {
-  mobileTarget = target;
+function svgPoints(el, points) {
+  el.setAttribute("points", points.map(([x,y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" "));
+}
+function paintCurl(turn) {
+  const p = turn.progress;
+  const lift = Math.sin(Math.PI * p);
+  const tilt = lift * turn.tilt;
+  const mid = SHEET_W + 2 - (SHEET_W + 8) * p;
+  const xTop = mid + tilt * .5, xBottom = mid - tilt * .5;
+  const slope = (xBottom - xTop) / SHEET_H;
+  const nx = 1 / Math.hypot(1, slope), ny = -slope * nx;
+  const distance = ([x,y]) => (x - xTop - slope * y) * nx;
+  const front = clipSheet(distance, false);
+  if (!front.length) front.push([0,0], [0,0], [0,0]);
+  const frontPoints = front.map(([x,y]) => {
+    const sx = turn.dir > 0 ? x : SHEET_W - x;
+    return `${(sx / SHEET_W * 100).toFixed(3)}% ${(y / SHEET_H * 100).toFixed(3)}%`;
+  });
+  currentEl.style.clipPath = `polygon(${frontPoints.join(",")})`;
+  const peeled = clipSheet(distance, true);
+  const curlRadius = 53 + 15 * lift;
+  const maxDepth = Math.max(0, SHEET_W - Math.min(xTop, xBottom)) * nx;
+  const curlWidth = Math.max(1, curlRadius * Math.tanh(maxDepth / 80));
+  const silhouette = [];
+  for (let i = 0; i < peeled.length; i++) {
+    const a = peeled[i], b = peeled[(i + 1) % peeled.length];
+    const segments = Math.abs(distance(a) - distance(b)) > 8 ? 7 : 1;
+    for (let j = 0; j < segments; j++) {
+      const u = j / segments;
+      const point = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
+      const d = Math.max(0, distance(point));
+      const offset = d + curlRadius * Math.tanh(d / 80);
+      silhouette.push([point[0] - offset * nx, point[1] - offset * ny]);
+    }
+  }
+  svgPoints(curlBack, silhouette);
+  // Extend the cast shadow beyond the top/bottom edges so it never cuts a notch.
+  const shadowWidth = 12 + lift * 25;
+  svgPoints(curlShadow, peeled.length ? [
+    [xTop - slope * 20, -20], [xTop - slope * 20 + shadowWidth, -20],
+    [xBottom + slope * 20 + shadowWidth, SHEET_H + 20], [xBottom + slope * 20, SHEET_H + 20]
+  ] : []);
+  curlPaper.setAttribute("gradientTransform", `matrix(${-nx} ${-ny} ${ny} ${-nx} ${xTop} 0)`);
+  curlPaper.setAttribute("x2", curlWidth);
+  curlShade.setAttribute("gradientTransform", `matrix(${nx} ${ny} ${-ny} ${nx} ${xTop} 0)`);
+  curlShade.setAttribute("x2", shadowWidth * nx);
+  curlShadow.setAttribute("opacity", lift.toFixed(3));
+}
+function prepareMobileTurn(target, dir, tilt = 72) {
+  lock = true;
+  document.body.classList.add("is-turning");
+  mobileTurn = {target, dir, tilt, progress: 0, frame: 0, commit: null};
   underEl.innerHTML = spreadHTML(PAGES[target], false);
   underEl.classList.add("show");
-  leafStack.classList.toggle("backward", dir < 0);
   leafStack.classList.add("mobile-turn");
-  // Fallback if the tab is hidden or the CSS animation is interrupted.
-  turnTimer = setTimeout(finishMobileTurn, 520);
+  curlSheet.setAttribute("transform", dir > 0 ? "" : `translate(${SHEET_W} 0) scale(-1 1)`);
+  return mobileTurn;
+}
+function finishMobileTurn() {
+  if (!mobileTurn) return;
+  if (mobileTurn.commit) { finalize(mobileTurn.target); return; }
+  clearTimeout(turnTimer);
+  clearFlip();
+  lock = false;
+  document.body.classList.remove("is-turning");
+}
+MQ.addEventListener("change", finishMobileTurn);
+function settleMobileTurn(commit, fromDrag = false) {
+  const turn = mobileTurn;
+  if (!turn) return;
+  cancelAnimationFrame(turn.frame);
+  turn.commit = commit;
+  const from = turn.progress, to = commit ? 1 : 0;
+  const duration = fromDrag ? (commit ? 160 + 190 * (1 - from) : 150 + from * 180) : 470;
+  const start = performance.now();
+  function step(now) {
+    if (mobileTurn !== turn) return;
+    const t = clamp01((now - start) / duration);
+    if (t === 1) { finishMobileTurn(); return; }
+    const ease = fromDrag ? 1 - (1 - t) ** 2.6 : t * t * (3 - 2 * t);
+    turn.progress = from + (to - from) * ease;
+    paintCurl(turn);
+    turn.frame = requestAnimationFrame(step);
+  }
+  turn.frame = requestAnimationFrame(step);
+  turnTimer = setTimeout(finishMobileTurn, duration + 200);
+}
+function startMobileTurn(target, dir) {
+  prepareMobileTurn(target, dir);
+  settleMobileTurn(true);
 }
 function startFlip(target, dir) {
   if (!lock) return;
@@ -966,22 +1066,62 @@ prevSide.addEventListener("click", () => turn(-1));
 nextSide.addEventListener("click", () => turn(1));
 coverLink.addEventListener("click", goCover);
 let swipe = null;
+function swipeTravel(e, drag) { return (drag.x - e.clientX) * drag.dir; }
+function swipeProgress(e, drag) { return Math.min(.97, clamp01(swipeTravel(e, drag) / (drag.width * .94))); }
 book.addEventListener("pointerdown", e => {
   if (e.pointerType === "mouse") return;
-  swipe = null;
-  if (!e.isPrimary || lock || tocOpen || bioOpen || (window.visualViewport?.scale || 1) > 1.01) return;
+  if (!e.isPrimary) {
+    if (swipe?.dir) settleMobileTurn(false, true);
+    swipe = null;
+    return;
+  }
+  if (lock || tocOpen || bioOpen || (window.visualViewport?.scale || 1) > 1.01) return;
   if (e.target.closest("button, a, input, textarea, select")) return;
-  swipe = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  const rect = bookFit.getBoundingClientRect();
+  swipe = {id: e.pointerId, x: e.clientX, y: e.clientY, start: e.timeStamp, width: rect.width,
+    tilt: e.clientY > rect.top + rect.height / 2 ? 90 : -90, dir: 0};
+});
+book.addEventListener("pointermove", e => {
+  if (!MQ.matches || swipe?.id !== e.pointerId) return;
+  if (!swipe.dir) {
+    const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+    if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx) * .9) { swipe = null; return; }
+    if (Math.abs(dx) < 11 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    if (lock || tocOpen || bioOpen) { swipe = null; return; }
+    const dir = dx < 0 ? 1 : -1, target = index + dir;
+    if (target < 0 || target >= TOTAL) { swipe = null; return; }
+    swipe.dir = dir;
+    prepareMobileTurn(target, dir, swipe.tilt);
+  }
+  const turn = mobileTurn;
+  if (!turn || turn.commit !== null) return;
+  turn.progress = swipeProgress(e, swipe);
+  if (!turn.frame) turn.frame = requestAnimationFrame(() => {
+    turn.frame = 0;
+    if (mobileTurn === turn) paintCurl(turn);
+  });
 });
 book.addEventListener("pointerup", e => {
   if (swipe?.id !== e.pointerId) return;
-  const { x, y } = swipe;
+  const drag = swipe;
   swipe = null;
-  const dx = e.clientX - x, dy = e.clientY - y;
-  const threshold = MQ.matches ? Math.max(38, Math.min(60, bookFit.clientWidth * .13)) : 56;
-  if (Math.abs(dx) >= threshold && Math.abs(dx) > Math.abs(dy) * 1.45) turn(dx < 0 ? 1 : -1);
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (drag.dir) {
+    if (!mobileTurn || mobileTurn.commit !== null) return;
+    const progress = swipeProgress(e, drag), travel = swipeTravel(e, drag);
+    const speed = travel / Math.max(1, e.timeStamp - drag.start);
+    mobileTurn.progress = progress;
+    settleMobileTurn(progress >= .32 || (travel >= 38 && speed >= .40), true);
+    return;
+  }
+  // Keep the release-only fallback for touch devices with a desktop viewport.
+  if (!MQ.matches && Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.45) turn(dx < 0 ? 1 : -1);
 });
-function cancelSwipe(e) { if (swipe?.id === e.pointerId) swipe = null; }
+function cancelSwipe(e) {
+  if (swipe?.id !== e.pointerId) return;
+  if (swipe.dir) settleMobileTurn(false, true);
+  swipe = null;
+}
 book.addEventListener("pointercancel", cancelSwipe);
 book.addEventListener("lostpointercapture", cancelSwipe);
 window.addEventListener("resize", () => { fit(); });
